@@ -3,21 +3,32 @@ const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 
 // Variables del juego
-let gameRunning = true;
+let gameRunning = false; // Empieza en false
+let gameStarted = false; // Nueva variable para controlar el inicio
 let score = 0;
 let lives = 3;
 let mouseX = canvas.width / 2;
 let mouseY = canvas.height / 2;
 let keys = {};
 let soundEnabled = true;
+let level = 1;
+let bossActive = false;
+let bossDefeated = false;
+let bossScoreThreshold = 300;
+
+// Variables para screen shake
+let shakeAmount = 0;
+let shakeDuration = 0;
 
 // Sistema de Audio
 const sounds = {
     music: new Audio('assets/sound/music.mp3'),
+    bossMusic: new Audio('assets/sound/boss-music.mp3'),
     playerShoot: new Audio('assets/sound/player-shoot.wav'),
     playerHit: new Audio('assets/sound/player-hit.wav'),
     enemyShoot: new Audio('assets/sound/enemy-shoot.wav'),
     enemyDestroyed: new Audio('assets/sound/enemy-destroyed.wav'),
+    bossShoot: new Audio('assets/sound/boss-shoot.mp3'),
     gameOver: new Audio('assets/sound/game-over.mp3')
 };
 
@@ -25,11 +36,15 @@ const sounds = {
 sounds.music.loop = true;
 sounds.music.volume = 0.15; // Música más baja (15%)
 
+sounds.bossMusic.loop = true;
+sounds.bossMusic.volume = 0.2; // Música del boss un poco más alta
+
 // Configurar volumen de efectos de sonido (más alto que la música)
 sounds.playerShoot.volume = 0.35;
 sounds.playerHit.volume = 0.4;
 sounds.enemyShoot.volume = 0.35;
 sounds.enemyDestroyed.volume = 0.4;
+sounds.bossShoot.volume = 0.45;
 sounds.gameOver.volume = 0.3;
 
 // Función para reproducir sonidos
@@ -50,10 +65,15 @@ function toggleSound() {
     
     if (soundEnabled) {
         icon.textContent = '🔊';
-        sounds.music.play().catch(e => console.log('Error playing music:', e));
+        if (bossActive) {
+            sounds.bossMusic.play().catch(e => console.log('Error playing boss music:', e));
+        } else {
+            sounds.music.play().catch(e => console.log('Error playing music:', e));
+        }
     } else {
         icon.textContent = '🔇';
         sounds.music.pause();
+        sounds.bossMusic.pause();
     }
 }
 
@@ -61,15 +81,27 @@ function toggleSound() {
 const images = {
     player: new Image(),
     enemy: new Image(),
-    asteroid: new Image()
+    asteroid: new Image(),
+    boss01: new Image(),
+    boss02: new Image(),
+    boss03: new Image(),
+    miniboss: new Image()
 };
 
 images.player.src = 'assets/player.png';
 images.enemy.src = 'assets/enemy.png';
 images.asteroid.src = 'assets/asteroid.png';
+images.boss01.src = 'assets/boss-01.png';
+images.boss02.src = 'assets/boss-02.png';
+images.boss03.src = 'assets/boss-03.png';
+images.miniboss.src = 'assets/miniboss-01.png';
+
+// Cargar cursor personalizado
+const cursorImage = new Image();
+cursorImage.src = 'assets/cursor.png';
 
 let imagesLoaded = 0;
-const totalImages = 3;
+const totalImages = 7;
 
 // Contador de imágenes cargadas
 Object.values(images).forEach(img => {
@@ -191,18 +223,22 @@ class Player {
         this.x += this.vx;
         this.y += this.vy;
         
-        // Wrap around - aparecer por el otro lado
-        if (this.x < -this.size / 2) {
-            this.x = canvas.width + this.size / 2;
+        // Mantener dentro del canvas
+        if (this.x < this.size / 2) {
+            this.x = this.size / 2;
+            this.vx = 0;
         }
-        if (this.x > canvas.width + this.size / 2) {
-            this.x = -this.size / 2;
+        if (this.x > canvas.width - this.size / 2) {
+            this.x = canvas.width - this.size / 2;
+            this.vx = 0;
         }
-        if (this.y < -this.size / 2) {
-            this.y = canvas.height + this.size / 2;
+        if (this.y < this.size / 2) {
+            this.y = this.size / 2;
+            this.vy = 0;
         }
-        if (this.y > canvas.height + this.size / 2) {
-            this.y = -this.size / 2;
+        if (this.y > canvas.height - this.size / 2) {
+            this.y = canvas.height - this.size / 2;
+            this.vy = 0;
         }
     }
     
@@ -321,10 +357,11 @@ class Enemy {
         }
         
         this.size = 40;
-        this.speed = 2;
+        this.speed = 2 + (level - 1) * 0.5; // Aumenta con el nivel
         this.angle = 0;
         this.lastShootTime = Date.now();
         this.shootInterval = 1500; // Dispara cada 1.5 segundos
+        this.hue = (level - 1) * 60; // Cambia el color por nivel
     }
     
     update(playerX, playerY) {
@@ -361,8 +398,214 @@ class Enemy {
         ctx.save();
         ctx.translate(this.x, this.y);
         ctx.rotate(this.angle);
+        
+        // Aplicar cambio de color por nivel
+        if (level > 1) {
+            ctx.filter = `hue-rotate(${this.hue}deg) saturate(150%)`;
+        }
+        
         ctx.drawImage(images.enemy, -this.size / 2, -this.size / 2, this.size, this.size);
         ctx.restore();
+    }
+}
+
+// Clase Miniboss
+class Miniboss {
+    constructor(x, y, index) {
+        this.x = x;
+        this.y = y;
+        this.size = 35;
+        this.speed = 3.5; // Más rápido que enemigos normales
+        this.angle = 0;
+        this.rotation = 0;
+        this.rotationSpeed = 0.1; // Rotación continua
+        
+        // Direcciones iniciales alternativas por 2 segundos
+        this.initialDirection = index % 5; // 0-4 para 5 direcciones diferentes
+        this.initialTimer = 0;
+        this.initialDuration = 2000; // 2 segundos de movimiento inicial
+        this.isInitialPhase = true;
+        
+        // Calcular velocidad inicial según el índice
+        const angles = [
+            -Math.PI / 2,           // Arriba
+            -Math.PI / 4,           // Arriba-derecha
+            Math.PI / 2,            // Abajo
+            Math.PI / 4,            // Abajo-derecha
+            -3 * Math.PI / 4        // Arriba-izquierda
+        ];
+        this.initialAngle = angles[this.initialDirection];
+        this.initialVx = Math.cos(this.initialAngle) * 2;
+        this.initialVy = Math.sin(this.initialAngle) * 2;
+    }
+    
+    update(playerX, playerY) {
+        // Fase inicial: moverse en dirección alternativa
+        if (this.isInitialPhase) {
+            this.initialTimer += 16;
+            this.x += this.initialVx;
+            this.y += this.initialVy;
+            
+            if (this.initialTimer >= this.initialDuration) {
+                this.isInitialPhase = false;
+            }
+        } else {
+            // Después de 2 segundos: perseguir al jugador
+            const dx = playerX - this.x;
+            const dy = playerY - this.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            
+            // Actualizar ángulo hacia el jugador (para movimiento)
+            this.angle = Math.atan2(dy, dx);
+            
+            // Mover hacia el jugador
+            if (distance > 0) {
+                this.x += (dx / distance) * this.speed;
+                this.y += (dy / distance) * this.speed;
+            }
+        }
+        
+        // Rotar sobre sí mismo continuamente
+        this.rotation += this.rotationSpeed;
+    }
+    
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.rotation);
+        ctx.drawImage(images.miniboss, -this.size / 2, -this.size / 2, this.size, this.size);
+        ctx.restore();
+    }
+}
+
+// Clase Boss
+class Boss {
+    constructor() {
+        this.x = canvas.width / 2;
+        this.y = -250;
+        this.size = 250; // Más grande (antes 200)
+        this.targetY = 120; // Posición final en Y
+        this.health = 80;
+        this.maxHealth = 80;
+        this.spriteState = 1; // 1 o 2 para alternar
+        this.spriteTimer = 0;
+        this.spriteSwitchInterval = 500; // Alternar cada 0.5s
+        this.shootTimer = 0;
+        this.shootInterval = 3000; // Disparar minibosses cada 3s
+        this.isEntering = true;
+        this.shootingMiniboss = false;
+        this.minibossCount = 0;
+        this.currentShootInterval = null; // Guardar referencia al interval activo
+    }
+    
+    update() {
+        // Entrada del boss
+        if (this.isEntering) {
+            if (this.y < this.targetY) {
+                this.y += 2;
+            } else {
+                this.isEntering = false;
+            }
+        } else {
+            // Movimiento lateral suave
+            this.x = canvas.width / 2 + Math.sin(Date.now() / 1000) * 100;
+        }
+        
+        // Alternar sprite entre 01 y 02
+        this.spriteTimer += 16; // ~60fps
+        if (this.spriteTimer >= this.spriteSwitchInterval && !this.shootingMiniboss) {
+            this.spriteState = this.spriteState === 1 ? 2 : 1;
+            this.spriteTimer = 0;
+        }
+        
+        // Disparar minibosses
+        if (!this.isEntering) {
+            this.shootTimer += 16;
+            if (this.shootTimer >= this.shootInterval) {
+                this.shootMinibosses();
+                this.shootTimer = 0;
+            }
+        }
+    }
+    
+    shootMinibosses() {
+        this.shootingMiniboss = true;
+        this.minibossCount = 0;
+        
+        this.currentShootInterval = setInterval(() => {
+            if (this.minibossCount < 5 && bossActive && boss) {
+                // Posición en el centro del boss, por encima del sprite
+                const minibossX = this.x;
+                const minibossY = this.y; // Centro del boss
+                minibosses.push(new Miniboss(minibossX, minibossY, this.minibossCount));
+                playSound('bossShoot');
+                this.minibossCount++;
+            } else {
+                clearInterval(this.currentShootInterval);
+                this.currentShootInterval = null;
+                this.shootingMiniboss = false;
+                this.minibossCount = 0;
+            }
+        }, 300); // Un miniboss cada 0.3s
+    }
+    
+    destroy() {
+        // Limpiar interval al destruir el boss
+        if (this.currentShootInterval) {
+            clearInterval(this.currentShootInterval);
+            this.currentShootInterval = null;
+        }
+    }
+    
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        
+        // Seleccionar sprite
+        let sprite;
+        if (this.shootingMiniboss) {
+            sprite = images.boss03;
+        } else {
+            sprite = this.spriteState === 1 ? images.boss01 : images.boss02;
+        }
+        
+        ctx.drawImage(sprite, -this.size / 2, -this.size / 2, this.size, this.size);
+        ctx.restore();
+        
+        // Barra de vida
+        this.drawHealthBar();
+    }
+    
+    drawHealthBar() {
+        const barWidth = 300;
+        const barHeight = 20;
+        const barX = canvas.width / 2 - barWidth / 2;
+        const barY = 30;
+        
+        // Fondo de la barra
+        ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
+        ctx.fillRect(barX, barY, barWidth, barHeight);
+        
+        // Barra de vida
+        const healthPercent = this.health / this.maxHealth;
+        ctx.fillStyle = healthPercent > 0.5 ? '#0f0' : healthPercent > 0.25 ? '#ff0' : '#f00';
+        ctx.fillRect(barX, barY, barWidth * healthPercent, barHeight);
+        
+        // Borde
+        ctx.strokeStyle = '#0ff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(barX, barY, barWidth, barHeight);
+        
+        // Texto
+        ctx.fillStyle = '#fff';
+        ctx.font = '12px "Press Start 2P"';
+        ctx.textAlign = 'center';
+        ctx.fillText('BOSS', canvas.width / 2, barY - 10);
+    }
+    
+    hit() {
+        this.health--;
+        return this.health <= 0;
     }
 }
 
@@ -372,6 +615,8 @@ let particles = [];
 let bullets = [];
 let asteroids = [];
 let enemies = [];
+let minibosses = [];
+let boss = null;
 let player;
 
 // Spawn de enemigos y asteroides
@@ -379,6 +624,9 @@ let lastSpawnTime = 0;
 const baseSpawnInterval = 2000; // ms
 
 function spawnEnemies() {
+    // No spawear enemigos durante el boss
+    if (bossActive) return;
+    
     const now = Date.now();
     const difficulty = Math.floor(score / 100) + 1;
     const spawnInterval = Math.max(1000, baseSpawnInterval - (difficulty * 100));
@@ -404,6 +652,28 @@ function spawnEnemies() {
     }
 }
 
+// Spawn del Boss
+function checkBossSpawn() {
+    if (!bossActive && !bossDefeated && score >= bossScoreThreshold) {
+        spawnBoss();
+    }
+}
+
+function spawnBoss() {
+    bossActive = true;
+    boss = new Boss();
+    
+    // Cambiar música
+    sounds.music.pause();
+    if (soundEnabled) {
+        sounds.bossMusic.currentTime = 0;
+        sounds.bossMusic.play().catch(e => console.log('Error playing boss music:', e));
+    }
+    
+    // Limpiar enemigos y asteroides
+    enemies = [];
+}
+
 // Crear partículas de explosión
 function createExplosion(x, y, color, count = 15) {
     for (let i = 0; i < count; i++) {
@@ -413,6 +683,7 @@ function createExplosion(x, y, color, count = 15) {
 
 // Detección de colisiones
 function checkCollision(obj1, obj2) {
+    if (!obj1 || !obj2) return false; // Verificar que ambos objetos existan
     const dx = obj1.x - obj2.x;
     const dy = obj1.y - obj2.y;
     const distance = Math.sqrt(dx * dx + dy * dy);
@@ -434,28 +705,58 @@ function init() {
         asteroids.push(new Asteroid());
     }
     
+    // NO iniciar música aquí, se inicia en startGame()
+    
+    // Iniciar loop del juego (solo renderiza el menú al principio)
+    gameLoop();
+}
+
+// Función para iniciar el juego
+function startGame() {
+    if (gameStarted) return; // Evitar múltiples inicios
+    
+    gameStarted = true;
+    gameRunning = true;
+    document.getElementById('startMenu').style.display = 'none';
+    
     // Iniciar música de fondo
     if (soundEnabled) {
+        sounds.music.currentTime = 0;
         sounds.music.play().catch(e => console.log('Error playing music:', e));
     }
-    
-    // Iniciar loop del juego
-    gameLoop();
 }
 
 // Loop principal del juego
 function gameLoop() {
-    if (!gameRunning) return;
+    // Aplicar screen shake si está activo
+    ctx.save();
+    if (shakeDuration > 0) {
+        const shakeX = (Math.random() - 0.5) * shakeAmount;
+        const shakeY = (Math.random() - 0.5) * shakeAmount;
+        ctx.translate(shakeX, shakeY);
+        shakeDuration -= 16; // Reducir duración (~60fps)
+        if (shakeDuration <= 0) {
+            shakeDuration = 0;
+            shakeAmount = 0;
+        }
+    }
     
     // Limpiar canvas
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     
-    // Actualizar y dibujar estrellas
+    // Actualizar y dibujar estrellas (siempre, incluso en menú)
     stars.forEach(star => {
         star.update();
         star.draw();
     });
+    
+    // Solo ejecutar la lógica del juego si está corriendo
+    if (!gameRunning) {
+        ctx.restore(); // Restaurar transformación antes de salir
+        requestAnimationFrame(gameLoop);
+        return;
+    }
     
     // Actualizar y dibujar jugador
     player.update();
@@ -474,7 +775,6 @@ function gameLoop() {
         // Colisión de balas enemigas con el jugador
         if (bullets[i].isEnemy && checkCollision(bullets[i], player)) {
             createExplosion(bullets[i].x, bullets[i].y, '#FF0000', 15);
-            createExplosion(player.x, player.y, '#FF0000', 25);
             bullets.splice(i, 1);
             playSound('playerHit');
             loseLife();
@@ -505,7 +805,6 @@ function gameLoop() {
         
         // Colisión con jugador
         if (asteroids[i] && checkCollision(asteroids[i], player)) {
-            createExplosion(player.x, player.y, '#FF0000', 30);
             createExplosion(asteroids[i].x, asteroids[i].y, '#888', 20);
             asteroids.splice(i, 1);
             playSound('playerHit');
@@ -534,7 +833,6 @@ function gameLoop() {
         
         // Colisión con jugador
         if (enemies[i] && checkCollision(enemies[i], player)) {
-            createExplosion(player.x, player.y, '#FF0000', 30);
             createExplosion(enemies[i].x, enemies[i].y, '#FF0000', 20);
             enemies.splice(i, 1);
             playSound('playerHit');
@@ -552,8 +850,88 @@ function gameLoop() {
         }
     }
     
+    // Actualizar y dibujar Boss
+    if (bossActive && boss) {
+        boss.update();
+        boss.draw();
+        
+        // Colisión del Boss con asteroides (los destruye)
+        for (let i = asteroids.length - 1; i >= 0; i--) {
+            if (checkCollision(boss, asteroids[i])) {
+                createExplosion(asteroids[i].x, asteroids[i].y, '#888', 20);
+                asteroids.splice(i, 1);
+            }
+        }
+        
+        // Colisión con balas del jugador
+        for (let j = bullets.length - 1; j >= 0; j--) {
+            if (!bullets[j].isEnemy && checkCollision(boss, bullets[j])) {
+                createExplosion(bullets[j].x, bullets[j].y, '#00FF00', 10);
+                bullets.splice(j, 1);
+                
+                if (boss.hit()) {
+                    // Boss derrotado
+                    createExplosion(boss.x, boss.y, '#FFD700', 50);
+                    boss.destroy(); // Limpiar intervalos
+                    const tempBoss = boss; // Guardar referencia temporal
+                    bossActive = false;
+                    bossDefeated = true;
+                    boss = null;
+                    minibosses = [];
+                    score += 500;
+                    updateScore();
+                    nextLevel();
+                }
+                break;
+            }
+        }
+        
+        // Colisión con jugador (solo si boss aún existe)
+        if (boss && checkCollision(boss, player)) {
+            playSound('playerHit');
+            loseLife();
+        }
+    }
+    
+    // Actualizar y dibujar Minibosses
+    for (let i = minibosses.length - 1; i >= 0; i--) {
+        minibosses[i].update(player.x, player.y);
+        minibosses[i].draw();
+        
+        // Colisión con balas del jugador
+        for (let j = bullets.length - 1; j >= 0; j--) {
+            if (!bullets[j].isEnemy && checkCollision(minibosses[i], bullets[j])) {
+                createExplosion(bullets[j].x, bullets[j].y, '#00FF00', 10);
+                createExplosion(minibosses[i].x, minibosses[i].y, '#FF8C00', 15);
+                bullets.splice(j, 1);
+                playSound('enemyDestroyed');
+                minibosses.splice(i, 1);
+                score += 50;
+                updateScore();
+                break;
+            }
+        }
+        
+        // Colisión con jugador
+        if (minibosses[i] && checkCollision(minibosses[i], player)) {
+            createExplosion(minibosses[i].x, minibosses[i].y, '#FF8C00', 15);
+            minibosses.splice(i, 1);
+            playSound('playerHit');
+            loseLife();
+        }
+    }
+    
     // Spawn de nuevos enemigos y asteroides
     spawnEnemies();
+    
+    // Verificar si debe aparecer el boss
+    checkBossSpawn();
+    
+    // Restaurar transformación antes de dibujar cursor
+    ctx.restore();
+    
+    // Dibujar cursor personalizado (sin shake)
+    drawCustomCursor();
     
     requestAnimationFrame(gameLoop);
 }
@@ -563,20 +941,59 @@ function updateScore() {
     document.getElementById('score').textContent = score;
 }
 
+// Dibujar cursor personalizado
+function drawCustomCursor() {
+    if (cursorImage.complete && mouseX >= 0 && mouseY >= 0) {
+        const cursorSize = 24; // Tamaño del cursor (más pequeño)
+        ctx.save();
+        
+        // Añadir blur amarillo
+        ctx.shadowColor = '#FFD700';
+        ctx.shadowBlur = 15;
+        
+        ctx.drawImage(cursorImage, mouseX - cursorSize / 2, mouseY - cursorSize / 2, cursorSize, cursorSize);
+        ctx.restore();
+    }
+}
+
+// Siguiente nivel
+function nextLevel() {
+    level++;
+    bossDefeated = false;
+    bossScoreThreshold = score + 300; // Siguiente boss en +300 puntos
+    
+    // Actualizar UI
+    document.getElementById('level').textContent = level;
+    
+    // Volver a la música normal
+    sounds.bossMusic.pause();
+    if (soundEnabled) {
+        sounds.music.currentTime = 0;
+        sounds.music.play().catch(e => console.log('Error playing music:', e));
+    }
+    
+    // Crear asteroides para el nuevo nivel
+    for (let i = 0; i < 3; i++) {
+        asteroids.push(new Asteroid());
+    }
+}
+
 // Perder vida
 function loseLife() {
     lives--;
     document.getElementById('lives').textContent = lives;
     
+    // Crear partículas en la posición del jugador
+    createExplosion(player.x, player.y, '#FF0000', 30);
+    
+    // Activar screen shake
+    shakeAmount = 10;
+    shakeDuration = 300; // 300ms de temblor
+    
     if (lives <= 0) {
         gameOver();
     } else {
-        // Reposicionar jugador al centro
-        player.x = canvas.width / 2;
-        player.y = canvas.height / 2;
-        player.vx = 0;
-        player.vy = 0;
-        
+        // NO reposicionar jugador, solo limpiar enemigos cercanos
         // Invulnerabilidad temporal (eliminar enemigos cercanos)
         for (let i = enemies.length - 1; i >= 0; i--) {
             if (checkCollision(enemies[i], player)) {
@@ -588,6 +1005,11 @@ function loseLife() {
                 asteroids.splice(i, 1);
             }
         }
+        for (let i = minibosses.length - 1; i >= 0; i--) {
+            if (checkCollision(minibosses[i], player)) {
+                minibosses.splice(i, 1);
+            }
+        }
     }
 }
 
@@ -595,6 +1017,7 @@ function loseLife() {
 function gameOver() {
     gameRunning = false;
     sounds.music.pause();
+    sounds.bossMusic.pause();
     playSound('gameOver');
     document.getElementById('finalScore').textContent = score;
     document.getElementById('gameOver').style.display = 'block';
@@ -603,16 +1026,24 @@ function gameOver() {
 // Reiniciar juego
 function restartGame() {
     gameRunning = true;
+    gameStarted = true; // Asegurar que el juego está iniciado
     score = 0;
     lives = 3;
+    level = 1;
+    bossActive = false;
+    bossDefeated = false;
+    bossScoreThreshold = 300;
     bullets = [];
     asteroids = [];
     enemies = [];
+    minibosses = [];
     particles = [];
     lastSpawnTime = 0;
+    boss = null;
     
     updateScore();
     document.getElementById('lives').textContent = lives;
+    document.getElementById('level').textContent = level;
     document.getElementById('gameOver').style.display = 'none';
     
     player.x = canvas.width / 2;
@@ -621,6 +1052,7 @@ function restartGame() {
     player.vy = 0;
     
     // Reiniciar música
+    sounds.bossMusic.pause();
     if (soundEnabled) {
         sounds.music.currentTime = 0;
         sounds.music.play().catch(e => console.log('Error playing music:', e));
@@ -630,8 +1062,6 @@ function restartGame() {
     for (let i = 0; i < 3; i++) {
         asteroids.push(new Asteroid());
     }
-    
-    gameLoop();
 }
 
 // Event Listeners
