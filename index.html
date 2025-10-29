@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Space Shooter - Juego de Naves</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #000 url('assets/bg.png') center center;
+            background-size: cover;
+            font-family: 'Press Start 2P', cursive;
+            overflow: hidden;
+        }
+        
+        #gameContainer {
+            position: relative;
+            box-shadow: 0 0 40px rgba(0, 255, 255, 0.5),
+                        0 0 80px rgba(255, 0, 255, 0.3),
+                        inset 0 0 20px rgba(0, 255, 255, 0.1);
+            border: 4px solid #0ff;
+            border-radius: 12px;
+            overflow: hidden;
+            animation: borderGlow 2s ease-in-out infinite alternate;
+        }
+        
+        @keyframes borderGlow {
+            from {
+                box-shadow: 0 0 40px rgba(0, 255, 255, 0.5),
+                            0 0 80px rgba(255, 0, 255, 0.3),
+                            inset 0 0 20px rgba(0, 255, 255, 0.1);
+                border-color: #0ff;
+            }
+            to {
+                box-shadow: 0 0 60px rgba(0, 255, 255, 0.8),
+                            0 0 120px rgba(255, 0, 255, 0.5),
+                            inset 0 0 30px rgba(0, 255, 255, 0.2);
+                border-color: #f0f;
+            }
+        }
+        
+        canvas {
+            display: block;
+            background: #000;
+        }
+        
+        #ui {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        
+        #soundControl {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            z-index: 10;
+            background: linear-gradient(135deg, rgba(0, 20, 40, 0.95), rgba(20, 0, 40, 0.95));
+            border: 2px solid #0ff;
+            padding: 8px 15px;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.4),
+                        inset 0 0 8px rgba(0, 255, 255, 0.15);
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        #soundControl:hover {
+            background: linear-gradient(135deg, rgba(0, 30, 50, 0.95), rgba(30, 0, 50, 0.95));
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.6),
+                        inset 0 0 10px rgba(0, 255, 255, 0.2);
+        }
+        
+        #soundControl span {
+            color: #0ff;
+            font-size: 20px;
+            text-shadow: 0 0 8px #0ff;
+        }
+        
+        .stat-box {
+            background: linear-gradient(135deg, rgba(0, 20, 40, 0.95), rgba(20, 0, 40, 0.95));
+            border: 2px solid #0ff;
+            padding: 8px 15px;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.4),
+                        inset 0 0 8px rgba(0, 255, 255, 0.15);
+            position: relative;
+            overflow: hidden;
+            border-radius: 6px;
+            min-width: 120px;
+        }
+        
+        .stat-box::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(0, 255, 255, 0.3), transparent);
+            animation: scan 3s linear infinite;
+        }
+        
+        @keyframes scan {
+            0% { left: -100%; }
+            100% { left: 100%; }
+        }
+        
+        .stat-label {
+            color: #0ff;
+            font-size: 8px;
+            text-shadow: 0 0 8px #0ff;
+            display: block;
+            margin-bottom: 4px;
+            letter-spacing: 1px;
+        }
+        
+        .stat-value {
+            color: #fff;
+            font-size: 14px;
+            text-shadow: 0 0 8px #fff,
+                         2px 2px 0 #000;
+            display: block;
+            letter-spacing: 2px;
+        }
+        
+        .lives-value {
+            color: #f0f;
+            text-shadow: 0 0 8px #f0f,
+                         2px 2px 0 #000;
+        }
+        
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            display: none;
+            z-index: 20;
+            background: linear-gradient(135deg, rgba(0, 20, 40, 0.96), rgba(40, 0, 40, 0.96));
+            padding: 40px 60px;
+            border: 4px solid #0ff;
+            border-radius: 8px;
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.4),
+                        0 0 60px rgba(255, 0, 255, 0.3),
+                        inset 0 0 20px rgba(0, 255, 255, 0.2);
+            animation: gameOverPulse 1.5s ease-in-out infinite alternate;
+        }
+        
+        @keyframes gameOverPulse {
+            from {
+                box-shadow: 0 0 30px rgba(0, 255, 255, 0.4),
+                            0 0 60px rgba(255, 0, 255, 0.3),
+                            inset 0 0 20px rgba(0, 255, 255, 0.2);
+            }
+            to {
+                box-shadow: 0 0 40px rgba(0, 255, 255, 0.5),
+                            0 0 80px rgba(255, 0, 255, 0.4),
+                            inset 0 0 25px rgba(0, 255, 255, 0.25);
+            }
+        }
+        
+        #gameOver h1 {
+            font-size: 36px;
+            margin-bottom: 30px;
+            color: #f00;
+            text-shadow: 0 0 15px #f00,
+                         0 0 25px #f00,
+                         3px 3px 0 #000;
+            animation: blink 1s step-start infinite;
+            letter-spacing: 4px;
+        }
+        
+        @keyframes blink {
+            50% { opacity: 0.5; }
+        }
+        
+        #gameOver p {
+            font-size: 16px;
+            margin-bottom: 30px;
+            color: #0ff;
+            text-shadow: 0 0 8px #0ff,
+                         2px 2px 0 #000;
+            letter-spacing: 2px;
+        }
+        
+        #gameOver button {
+            padding: 15px 30px;
+            font-size: 14px;
+            font-family: 'Press Start 2P', cursive;
+            background: linear-gradient(135deg, #0f0, #0c0);
+            color: #000;
+            border: 3px solid #0f0;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-shadow: 0 0 4px #0f0;
+            box-shadow: 0 0 15px rgba(0, 255, 0, 0.4),
+                        inset 0 0 8px rgba(0, 255, 0, 0.2);
+            letter-spacing: 2px;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        #gameOver button::before {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 0;
+            height: 0;
+            background: rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            transition: width 0.5s, height 0.5s;
+        }
+        
+        #gameOver button:hover {
+            background: linear-gradient(135deg, #0ff, #0cc);
+            border-color: #0ff;
+            box-shadow: 0 0 25px rgba(0, 255, 255, 0.5),
+                        inset 0 0 15px rgba(0, 255, 255, 0.3);
+            transform: scale(1.05);
+        }
+        
+        #gameOver button:hover::before {
+            width: 300px;
+            height: 300px;
+        }
+        
+        #gameOver button:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="1200" height="800"></canvas>
+        <div id="ui">
+            <div class="stat-box">
+                <span class="stat-label">SCORE</span>
+                <span class="stat-value" id="score">0</span>
+            </div>
+            <div class="stat-box">
+                <span class="stat-label">LIVES</span>
+                <span class="stat-value lives-value" id="lives">3</span>
+            </div>
+        </div>
+        <div id="soundControl" onclick="toggleSound()">
+            <span id="soundIcon">🔊</span>
+        </div>
+        <div id="gameOver">
+            <h1>GAME OVER</h1>
+            <p>FINAL SCORE<br><span id="finalScore">0</span></p>
+            <button onclick="restartGame()">RESTART</button>
+        </div>
+    </div>
+    
+    <script src="game.js"></script>
+</body>
+</html>
